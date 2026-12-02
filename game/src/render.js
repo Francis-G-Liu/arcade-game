@@ -1,10 +1,12 @@
-// Drawing only: the world's state and the current screen in, pixels out. The 1280x720
-// arena is scaled to fit the window and centred. Everything is canvas shapes — a glowing
-// moth with flapping wings, jagged shades with burning eyes, motes of light — drawn bold
-// and high-contrast so the nearest threat reads at a glance, even shrunk to a thumbnail.
-import { CHAIN, CHARGE, FIELD, FONT, FONT_DISPLAY, PALETTE, PLAYER, PULSE, SHADE } from './config.js';
-import { createRandom } from './random.js';
-import { SHADE_BRUTE, SHADE_DARTER } from './world.js';
+// Drawing only: the world's state and the current screen in, pixels out. The
+// 1280x720 arena is scaled to fit the window and centred. Everything is canvas
+// shapes — a prism ship, six enemy silhouettes with their own colours, the
+// DREADNOUGHT, gems, bolts and orbs — drawn bold and high-contrast so the
+// nearest threat reads at a glance, even shrunk to a thumbnail.
+import {
+  BOSS, COMBO, ENEMIES, FIELD, FONT, FONT_DISPLAY, PALETTE, PLAYER, POWERUPS, WEAPONS,
+} from './config.js';
+import { createRandom } from './rng.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -14,20 +16,19 @@ export const SCREEN_OVER = 'over';
 const TAU = Math.PI * 2;
 
 export function createRenderer(canvas) {
-  const context = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d');
   const view = { scale: 1, x: 0, y: 0 };
 
-  // A fixed starfield: same stars every visit, drifting slowly with game time.
-  const starRandom = createRandom(20261201);
+  // Fixed starfield and nebula blobs: the same sky every visit, drifting slowly.
+  const skyRandom = createRandom(20261202);
   const stars = [];
-  for (let i = 0; i < 150; i++) {
-    stars.push({
-      x: starRandom() * FIELD.width,
-      y: starRandom() * FIELD.height,
-      r: 0.8 + starRandom() * 1.9,
-      tw: starRandom() * TAU,
-      depth: 0.3 + starRandom() * 0.7,
-    });
+  for (let i = 0; i < 170; i++) {
+    stars.push({ x: skyRandom() * FIELD.width, y: skyRandom() * FIELD.height, r: 0.7 + skyRandom() * 1.8, tw: skyRandom() * TAU, depth: 0.3 + skyRandom() * 0.7 });
+  }
+  const nebulas = [];
+  const nebulaColors = ['rgba(88,40,180,', 'rgba(20,90,160,', 'rgba(160,30,110,', 'rgba(30,140,120,', 'rgba(120,60,200,'];
+  for (let i = 0; i < 6; i++) {
+    nebulas.push({ x: skyRandom() * FIELD.width, y: skyRandom() * FIELD.height, r: 180 + skyRandom() * 240, color: nebulaColors[i % nebulaColors.length], phase: skyRandom() * TAU });
   }
 
   function resize() {
@@ -46,474 +47,851 @@ export function createRenderer(canvas) {
     return { x: (px - view.x) / view.scale, y: (py - view.y) / view.scale };
   }
 
-  function text(value, x, y, size, color, align, display) {
-    context.font = (display ? '900 ' : '700 ') + size + 'px ' + (display ? FONT_DISPLAY : FONT);
-    context.fillStyle = color;
-    context.textAlign = align || 'left';
-    context.fillText(value, x, y);
+  function text(value, x, y, size, color, align, display, alpha) {
+    ctx.font = (display ? '900 ' : '700 ') + size + 'px ' + (display ? FONT_DISPLAY : FONT);
+    ctx.textAlign = align || 'left';
+    ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+    ctx.fillStyle = 'rgba(5,2,20,0.65)';
+    ctx.fillText(value, x + 2, y + 2);
+    ctx.fillStyle = color;
+    ctx.fillText(value, x, y);
+    ctx.globalAlpha = 1;
+  }
+
+  function padScore(n) {
+    return String(Math.floor(n)).padStart(6, '0');
   }
 
   function drawBackdrop(state) {
-    const grad = context.createLinearGradient(0, 0, 0, FIELD.height);
+    const grad = ctx.createLinearGradient(0, 0, 0, FIELD.height);
     grad.addColorStop(0, PALETTE.voidTop);
     grad.addColorStop(1, PALETTE.voidBottom);
-    context.fillStyle = grad;
-    context.fillRect(0, 0, FIELD.width, FIELD.height);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    for (const neb of nebulas) {
+      const pulse = 0.1 + 0.05 * Math.sin(state.time * 0.4 + neb.phase);
+      const g = ctx.createRadialGradient(neb.x, neb.y, 0, neb.x, neb.y, neb.r);
+      g.addColorStop(0, neb.color + pulse + ')');
+      g.addColorStop(1, neb.color + '0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(neb.x - neb.r, neb.y - neb.r, neb.r * 2, neb.r * 2);
+    }
+    // Arena floor grid.
+    ctx.strokeStyle = PALETTE.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = FIELD.wall; x <= FIELD.width - FIELD.wall; x += 64) {
+      ctx.moveTo(x, FIELD.wall);
+      ctx.lineTo(x, FIELD.height - FIELD.wall);
+    }
+    for (let y = FIELD.wall; y <= FIELD.height - FIELD.wall; y += 64) {
+      ctx.moveTo(FIELD.wall, y);
+      ctx.lineTo(FIELD.width - FIELD.wall, y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(139,107,255,0.13)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(FIELD.width / 2, FIELD.height / 2, 150, 0, TAU);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(FIELD.width / 2, FIELD.height / 2, 86, 0, TAU);
+    ctx.stroke();
     for (const star of stars) {
-      const drift = (state.time * 6 * star.depth) % FIELD.width;
+      const drift = (state.time * 7 * star.depth) % FIELD.width;
       const x = (star.x + drift) % FIELD.width;
-      const tw = 0.45 + 0.55 * Math.abs(Math.sin(state.time * 1.3 + star.tw));
-      context.globalAlpha = 0.25 + 0.55 * tw;
-      context.fillStyle = '#cfc4ff';
-      context.beginPath();
-      context.arc(x, star.y, star.r, 0, TAU);
-      context.fill();
+      const tw = 0.45 + 0.55 * Math.abs(Math.sin(state.time * 1.4 + star.tw));
+      ctx.globalAlpha = 0.25 + 0.6 * tw;
+      ctx.fillStyle = '#d8ccff';
+      ctx.beginPath();
+      ctx.arc(x, star.y, star.r, 0, TAU);
+      ctx.fill();
     }
-    context.globalAlpha = 1;
-    // Arena wall: a glowing frame the moth can never leave.
-    context.strokeStyle = PALETTE.wall;
-    context.lineWidth = FIELD.wall;
-    context.strokeRect(FIELD.wall / 2, FIELD.wall / 2, FIELD.width - FIELD.wall, FIELD.height - FIELD.wall);
-    context.strokeStyle = PALETTE.wallGlow;
-    context.lineWidth = 3;
-    context.strokeRect(FIELD.wall, FIELD.wall, FIELD.width - FIELD.wall * 2, FIELD.height - FIELD.wall * 2);
+    ctx.globalAlpha = 1;
+    // Arena wall: a glowing frame nothing leaves.
+    ctx.strokeStyle = PALETTE.wall;
+    ctx.lineWidth = FIELD.wall;
+    ctx.strokeRect(FIELD.wall / 2, FIELD.wall / 2, FIELD.width - FIELD.wall, FIELD.height - FIELD.wall);
+    ctx.strokeStyle = PALETTE.wallGlow;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(FIELD.wall, FIELD.wall, FIELD.width - FIELD.wall * 2, FIELD.height - FIELD.wall * 2);
+    ctx.fillStyle = PALETTE.wallGlow;
+    const corners = [[FIELD.wall, FIELD.wall], [FIELD.width - FIELD.wall, FIELD.wall], [FIELD.wall, FIELD.height - FIELD.wall], [FIELD.width - FIELD.wall, FIELD.height - FIELD.wall]];
+    for (const [cx, cy] of corners) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 5, 0, TAU);
+      ctx.fill();
+    }
   }
 
-  function drawMote(m, time) {
-    const bob = Math.sin(time * 3 + m.phase) * 3;
-    const y = m.y + bob;
-    const fading = m.age > 11;
-    if (fading && Math.floor(time * 6) % 2 === 0) context.globalAlpha = 0.35;
-    const halo = context.createRadialGradient(m.x, y, 0, m.x, y, m.radius * 3.1);
-    halo.addColorStop(0, m.gold ? 'rgba(255,217,61,0.5)' : 'rgba(87,247,255,0.45)');
-    halo.addColorStop(1, 'rgba(0,0,0,0)');
-    context.fillStyle = halo;
-    context.beginPath();
-    context.arc(m.x, y, m.radius * 3.1, 0, TAU);
-    context.fill();
-    context.fillStyle = m.gold ? PALETTE.gold : PALETTE.mote;
-    context.beginPath();
-    context.arc(m.x, y, m.radius, 0, TAU);
-    context.fill();
-    context.fillStyle = m.gold ? PALETTE.goldCore : PALETTE.moteCore;
-    context.beginPath();
-    context.arc(m.x, y, m.radius * 0.45, 0, TAU);
-    context.fill();
-    // Four-point sparkle so motes read as light, not bullets.
-    const s = m.radius * (1.5 + 0.25 * Math.sin(time * 5 + m.phase));
-    context.strokeStyle = m.gold ? PALETTE.gold : PALETTE.mote;
-    context.lineWidth = 2.4;
-    context.beginPath();
-    context.moveTo(m.x - s, y); context.lineTo(m.x + s, y);
-    context.moveTo(m.x, y - s); context.lineTo(m.x, y + s);
-    context.stroke();
-    context.globalAlpha = 1;
+  function drawPortals(state) {
+    if (!state.director) return;
+    for (const portal of state.director.portals) {
+      const t = 1 - portal.t / portal.maxT;
+      const r = 12 + t * 22;
+      ctx.strokeStyle = portal.elite ? PALETTE.gold : PALETTE.danger;
+      ctx.globalAlpha = 0.35 + 0.6 * t;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(portal.x, portal.y, r, state.time * 3, state.time * 3 + TAU * 0.75);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(portal.x, portal.y, r * 0.55, -state.time * 4, -state.time * 4 + TAU * 0.6);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
   }
 
-  function shadePath(s, time) {
-    const spikes = s.kind === SHADE_BRUTE ? 9 : 7;
-    context.beginPath();
-    for (let i = 0; i < spikes; i++) {
-      const a = (i / spikes) * TAU + s.seed;
-      const wob = 1 + 0.16 * Math.sin(time * 4 + s.seed * 3 + i * 1.7);
-      const r = s.radius * wob;
-      const x = s.x + Math.cos(a) * r;
-      const y = s.y + Math.sin(a) * r;
-      if (i === 0) context.moveTo(x, y);
-      else {
-        const pa = ((i - 0.5) / spikes) * TAU + s.seed;
-        context.lineTo(s.x + Math.cos(pa) * s.radius * 0.62, s.y + Math.sin(pa) * s.radius * 0.62);
-        context.lineTo(x, y);
-      }
+  function poly(x, y, radius, sides, angle) {
+    ctx.beginPath();
+    for (let i = 0; i < sides; i++) {
+      const a = angle + (i / sides) * TAU;
+      const px = x + Math.cos(a) * radius;
+      const py = y + Math.sin(a) * radius;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
-    context.closePath();
+    ctx.closePath();
   }
 
-  function drawShade(s, state) {
-    const time = state.time;
-    if (s.fade > 0) context.globalAlpha = 1 - s.fade / SHADE.spawnFade;
-    const telegraphing = s.kind === SHADE_DARTER && s.mode === 'telegraph';
-    if (telegraphing) {
-      // The dash line: a fair warning, drawn before it can hurt you.
-      context.save();
-      context.strokeStyle = 'rgba(255,56,96,0.55)';
-      context.lineWidth = 3;
-      context.setLineDash([10, 8]);
-      context.beginPath();
-      context.moveTo(s.x, s.y);
-      context.lineTo(s.aimX, s.aimY);
-      context.stroke();
-      context.restore();
+  function drawShipShape(x, y, angle, scale, flame, time) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(scale, scale);
+    if (flame > 0) {
+      const flicker = 0.75 + 0.35 * Math.sin(time * 34 + x);
+      ctx.fillStyle = PALETTE.flame;
+      ctx.beginPath();
+      ctx.moveTo(-13, -5);
+      ctx.lineTo(-13 - 15 * flame * flicker, 0);
+      ctx.lineTo(-13, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffe9a8';
+      ctx.beginPath();
+      ctx.moveTo(-13, -2.5);
+      ctx.lineTo(-13 - 8 * flame * flicker, 0);
+      ctx.lineTo(-13, 2.5);
+      ctx.closePath();
+      ctx.fill();
     }
-    shadePath(s, time);
-    context.fillStyle = PALETTE.shade;
-    context.fill();
-    context.strokeStyle = s.kind === SHADE_BRUTE ? PALETTE.bruteRim : PALETTE.shadeRim;
-    context.lineWidth = s.kind === SHADE_BRUTE ? 4 : 3;
-    if (telegraphing && Math.floor(time * 14) % 2 === 0) context.strokeStyle = PALETTE.danger;
-    context.stroke();
-    if (s.kind === SHADE_BRUTE && s.hp === 1) {
-      // Cracked shell: one more pulse inside the light banishes it.
-      context.strokeStyle = '#f0b3ff';
-      context.lineWidth = 2;
-      context.beginPath();
-      context.moveTo(s.x - 12, s.y - 16);
-      context.lineTo(s.x - 2, s.y - 2);
-      context.lineTo(s.x - 10, s.y + 12);
-      context.moveTo(s.x - 2, s.y - 2);
-      context.lineTo(s.x + 12, s.y + 4);
-      context.stroke();
-    }
-    // Eyes look toward the moth; stunned shades swirl instead.
-    const dx = state.player.x - s.x;
-    const dy = state.player.y - s.y;
-    const d = Math.sqrt(dx * dx + dy * dy) || 1;
-    const ex = (dx / d) * 4;
-    const ey = (dy / d) * 4;
-    const eyeColor = s.kind === SHADE_DARTER ? PALETTE.darterEye : PALETTE.shadeEye;
-    context.fillStyle = s.stun > 0 ? '#a99fd6' : eyeColor;
-    const eyes = s.kind === SHADE_BRUTE ? [-11, 0, 11] : [-7, 7];
-    for (const off of eyes) {
-      context.beginPath();
-      context.arc(s.x + off + ex, s.y - 3 + ey, s.kind === SHADE_BRUTE ? 4.4 : 3.6, 0, TAU);
-      context.fill();
-    }
-    context.globalAlpha = 1;
+    // Wings.
+    ctx.fillStyle = PALETTE.shipWing;
+    ctx.beginPath();
+    ctx.moveTo(2, -4);
+    ctx.lineTo(-14, -16);
+    ctx.lineTo(-9, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(2, 4);
+    ctx.lineTo(-14, 16);
+    ctx.lineTo(-9, 2);
+    ctx.closePath();
+    ctx.fill();
+    // Hull.
+    ctx.fillStyle = PALETTE.ship;
+    ctx.beginPath();
+    ctx.moveTo(19, 0);
+    ctx.lineTo(-6, -8);
+    ctx.lineTo(-12, 0);
+    ctx.lineTo(-6, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = PALETTE.shipCore;
+    ctx.beginPath();
+    ctx.arc(3, 0, 4.6, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(4.5, 0, 2, 0, TAU);
+    ctx.fill();
+    ctx.restore();
   }
 
-  function drawMoth(state) {
+  function drawPlayer(state) {
     const p = state.player;
     if (p.dead) return;
-    const blink = p.invulnerable > 0 && Math.floor(state.time * 12) % 2 === 0;
-    // Lantern glow: the safe circle a pulse banishes inside.
-    const light = CHARGE.lightBase + state.charge * CHARGE.lightPerCell;
-    const glow = context.createRadialGradient(p.x, p.y, 0, p.x, p.y, light);
-    glow.addColorStop(0, 'rgba(255,209,102,0.30)');
-    glow.addColorStop(0.7, 'rgba(255,159,67,0.12)');
-    glow.addColorStop(1, 'rgba(255,159,67,0)');
-    context.fillStyle = glow;
-    context.beginPath();
-    context.arc(p.x, p.y, light, 0, TAU);
-    context.fill();
-    context.strokeStyle = 'rgba(255,209,102,0.35)';
-    context.lineWidth = 2;
-    context.setLineDash([6, 7]);
-    context.beginPath();
-    context.arc(p.x, p.y, light, 0, TAU);
-    context.stroke();
-    context.setLineDash([]);
-    if (blink) context.globalAlpha = 0.35;
-    context.save();
-    context.translate(p.x, p.y);
-    context.rotate(p.face + Math.PI / 2);
-    const flap = Math.sin(p.flap) * 0.55;
-    // Wings.
-    context.fillStyle = PALETTE.mothWing;
-    for (const side of [-1, 1]) {
-      context.save();
-      context.rotate(side * (0.5 + flap * 0.5));
-      context.beginPath();
-      context.ellipse(side * 15, -2, 16, 8.5, side * 0.5, 0, TAU);
-      context.fill();
-      context.restore();
+    const blink = p.invulnerable > 0 && Math.floor(state.time * 14) % 2 === 0;
+    ctx.globalAlpha = blink ? 0.35 : 1;
+    const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+    // Glow halo so the ship is the brightest thing on the field.
+    const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 52);
+    halo.addColorStop(0, 'rgba(87,247,255,0.34)');
+    halo.addColorStop(1, 'rgba(87,247,255,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 52, 0, TAU);
+    ctx.fill();
+    const stretch = p.dashT > 0 ? 1.25 : 1;
+    drawShipShape(p.x, p.y, p.aim, stretch, Math.min(1.3, speed / 320 + 0.25), state.time);
+    ctx.globalAlpha = 1;
+    if (p.shield) {
+      ctx.strokeStyle = PALETTE.orbiter;
+      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = 0.65 + 0.3 * Math.sin(state.time * 5);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 27, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
-    // Body and head.
-    context.fillStyle = PALETTE.mothBody;
-    context.beginPath();
-    context.ellipse(0, 2, 8, 13, 0, 0, TAU);
-    context.fill();
-    context.fillStyle = PALETTE.mothDark;
-    context.fillRect(-8, 4, 16, 3);
-    context.fillStyle = PALETTE.mothBody;
-    context.beginPath();
-    context.arc(0, -11, 6.5, 0, TAU);
-    context.fill();
-    context.strokeStyle = PALETTE.mothDark;
-    context.lineWidth = 2;
-    context.beginPath();
-    context.moveTo(-3, -16); context.quadraticCurveTo(-9, -24, -13, -23);
-    context.moveTo(3, -16); context.quadraticCurveTo(9, -24, 13, -23);
-    context.stroke();
-    context.fillStyle = '#2b1602';
-    context.beginPath();
-    context.arc(-2.6, -12, 1.7, 0, TAU);
-    context.arc(2.6, -12, 1.7, 0, TAU);
-    context.fill();
-    context.restore();
-    context.globalAlpha = 1;
+    if (p.dashCd > 0 && p.dashT <= 0) {
+      // Dash recharge arc under the ship.
+      const frac = 1 - p.dashCd / PLAYER.dashCooldown;
+      ctx.strokeStyle = 'rgba(87,247,255,0.5)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 23, Math.PI * 0.6, Math.PI * 0.6 + frac * Math.PI * 0.8);
+      ctx.stroke();
+    }
   }
 
-  function drawPulse(state) {
-    if (state.pulseT <= 0) return;
-    const t = 1 - state.pulseT / PULSE.growTime;
-    const r = PULSE.radius * (0.25 + 0.75 * t);
-    const flash = context.createRadialGradient(state.pulseX, state.pulseY, 0, state.pulseX, state.pulseY, r);
-    flash.addColorStop(0, 'rgba(255,236,180,' + (0.22 * (1 - t)) + ')');
-    flash.addColorStop(1, 'rgba(255,236,180,0)');
-    context.fillStyle = flash;
-    context.beginPath();
-    context.arc(state.pulseX, state.pulseY, r, 0, TAU);
-    context.fill();
-    context.strokeStyle = 'rgba(255,244,200,' + (0.95 * (1 - t)) + ')';
-    context.lineWidth = 6 - 3 * t;
-    context.beginPath();
-    context.arc(state.pulseX, state.pulseY, r, 0, TAU);
-    context.stroke();
-    context.strokeStyle = 'rgba(255,190,90,' + (0.5 * (1 - t)) + ')';
-    context.lineWidth = 9 - 5 * t;
-    context.beginPath();
-    context.arc(state.pulseX, state.pulseY, r * 0.84, 0, TAU);
-    context.stroke();
+  function enemyColor(e) {
+    if (e.flash > 0) return '#ffffff';
+    return { shard: PALETTE.shard, serpent: PALETTE.serpent, orbiter: PALETTE.orbiter, cluster: PALETTE.cluster, mini: PALETTE.mini, lancer: PALETTE.lancer, aegis: PALETTE.aegis }[e.kind];
   }
 
-  function drawParticles(state) {
-    for (const p of state.particles) {
-      if (!p.active) continue;
-      context.globalAlpha = Math.max(0, p.life / p.maxLife);
-      context.fillStyle = p.color;
-      context.beginPath();
-      context.arc(p.x, p.y, p.size, 0, TAU);
-      context.fill();
-    }
-    context.globalAlpha = 1;
-  }
+  function drawEnemy(e, state) {
+    const color = enemyColor(e);
+    const emergeScale = e.emerge > 0 ? 1 - e.emerge / 0.3 * 0.5 : 1;
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    ctx.scale(emergeScale, emergeScale);
+    if (e.emerge > 0) ctx.globalAlpha = 0.55;
 
-  function drawPopups(state) {
-    context.textBaseline = 'middle';
-    for (const p of state.popups) {
-      if (!p.active) continue;
-      const t = p.age / p.life;
-      context.globalAlpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;
-      context.font = '900 ' + p.size + 'px ' + FONT_DISPLAY;
-      context.textAlign = 'center';
-      context.lineWidth = 5;
-      context.strokeStyle = 'rgba(10,6,24,0.85)';
-      context.strokeText(p.text, p.x, p.y);
-      context.fillStyle = p.color;
-      context.fillText(p.text, p.x, p.y);
-    }
-    context.globalAlpha = 1;
-  }
-
-  function drawReticle(aim) {
-    if (!aim || !aim.seen) return;
-    context.strokeStyle = 'rgba(245,240,255,0.75)';
-    context.lineWidth = 2;
-    context.beginPath();
-    context.arc(aim.x, aim.y, 11, 0, TAU);
-    context.stroke();
-    context.beginPath();
-    context.moveTo(aim.x - 17, aim.y); context.lineTo(aim.x - 5, aim.y);
-    context.moveTo(aim.x + 5, aim.y); context.lineTo(aim.x + 17, aim.y);
-    context.moveTo(aim.x, aim.y - 17); context.lineTo(aim.x, aim.y - 5);
-    context.moveTo(aim.x, aim.y + 5); context.lineTo(aim.x, aim.y + 17);
-    context.stroke();
-  }
-
-  function drawHud(state, muted) {
-    // A soft dark band behind the HUD so shades drifting through the top of the arena
-    // never fight the score, wave and lives for readability.
-    const band = context.createLinearGradient(0, 0, 0, 200);
-    band.addColorStop(0, 'rgba(8,4,20,0.88)');
-    band.addColorStop(0.72, 'rgba(8,4,20,0.72)');
-    band.addColorStop(1, 'rgba(8,4,20,0)');
-    context.fillStyle = band;
-    context.fillRect(FIELD.wall, FIELD.wall, FIELD.width - FIELD.wall * 2, 200);
-    context.textBaseline = 'top';
-    // Score, top-left, big enough to read in a thumbnail.
-    text('SCORE', 44, 38, 17, PALETTE.muted, 'left', true);
-    text(String(state.score).padStart(6, '0'), 44, 58, 40, PALETTE.text, 'left', true);
-    // Chain multiplier under the score, with its draining timer bar.
-    if (state.mult > 1) {
-      text('CHAIN x' + state.mult, 44, 104, 26, PALETTE.gold, 'left', true);
-      context.fillStyle = 'rgba(255,217,61,0.25)';
-      context.fillRect(44, 136, 150, 7);
-      context.fillStyle = PALETTE.gold;
-      context.fillRect(44, 136, 150 * Math.max(0, state.chainTimer / CHAIN.window), 7);
-    }
-    // Charge cells: pulse fuel.
-    text('PULSE', 44, 152, 15, PALETTE.muted, 'left', true);
-    for (let i = 0; i < CHARGE.max; i++) {
-      const filled = state.charge >= i + 1;
-      const half = !filled && state.charge > i;
-      context.fillStyle = filled ? PALETTE.mothBody : (half ? 'rgba(255,209,102,0.45)' : 'rgba(169,159,214,0.25)');
-      context.fillRect(44 + i * 26, 172, 20, 13);
-    }
-    if (state.charge < CHARGE.pulseCost) {
-      text('gather motes to charge', 44, 190, 15, PALETTE.muted, 'left', false);
-    }
-    // Wave, top-centre, with the mote quota as pips — or a bar once a wave asks for
-    // more motes than pips can legibly show.
-    text('WAVE ' + state.wave, FIELD.width / 2, 40, 38, PALETTE.text, 'center', true);
-    if (state.quota <= 14) {
-      const pipW = 16;
-      const totalW = state.quota * pipW;
-      const startX = FIELD.width / 2 - totalW / 2;
-      for (let i = 0; i < state.quota; i++) {
-        context.fillStyle = i < state.gathered ? PALETTE.mote : 'rgba(87,247,255,0.22)';
-        context.beginPath();
-        context.arc(startX + i * pipW + pipW / 2, 96, 5.5, 0, TAU);
-        context.fill();
+    if (e.kind === 'shard') {
+      ctx.rotate(e.angle);
+      ctx.fillStyle = color;
+      poly(0, 0, e.radius + 3, 3, 0);
+      ctx.fill();
+      ctx.fillStyle = '#2a0616';
+      poly(0, 0, e.radius * 0.55, 3, 0);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(2, 0, 3, 0, TAU);
+      ctx.fill();
+    } else if (e.kind === 'serpent') {
+      ctx.rotate(e.angle);
+      for (let i = 3; i >= 1; i--) {
+        const off = Math.sin(e.wobble * 1.9 - i * 0.9) * 7;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = (e.emerge > 0 ? 0.55 : 1) * (1 - i * 0.2);
+        ctx.beginPath();
+        ctx.arc(-i * 11, off, e.radius * (1 - i * 0.16), 0, TAU);
+        ctx.fill();
       }
+      ctx.globalAlpha = e.emerge > 0 ? 0.55 : 1;
+      ctx.fillStyle = color;
+      poly(4, 0, e.radius + 2, 4, 0);
+      ctx.fill();
+      ctx.fillStyle = '#06281a';
+      ctx.beginPath();
+      ctx.arc(7, -3.4, 2.4, 0, TAU);
+      ctx.arc(7, 3.4, 2.4, 0, TAU);
+      ctx.fill();
+    } else if (e.kind === 'orbiter') {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, e.radius, 0, TAU);
+      ctx.stroke();
+      for (let i = 0; i < 3; i++) {
+        const a = state.time * 2.6 + (i / 3) * TAU + e.seed;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * e.radius, Math.sin(a) * e.radius, 4, 0, TAU);
+        ctx.fill();
+      }
+      const charge = e.fireT < 0.35 ? 1 - e.fireT / 0.35 : 0;
+      ctx.fillStyle = charge > 0 ? PALETTE.orb : '#0a2e3d';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.5 + charge * 3.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.6, 0, TAU);
+      ctx.fill();
+    } else if (e.kind === 'cluster') {
+      const pulse = 1 + Math.sin(state.time * 4 + e.seed) * 0.07;
+      ctx.scale(pulse, pulse);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(0, 0, e.radius, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffe0b8';
+      for (let i = 0; i < 3; i++) {
+        const a = e.angle + (i / 3) * TAU;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 8, Math.sin(a) * 8, 6.4, 0, TAU);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#5c2d05';
+      ctx.beginPath();
+      ctx.arc(0, 0, 4, 0, TAU);
+      ctx.fill();
+    } else if (e.kind === 'mini') {
+      ctx.rotate(state.time * 9 + e.seed);
+      ctx.fillStyle = color;
+      poly(0, 0, e.radius + 2, 3, 0);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.2, 0, TAU);
+      ctx.fill();
+    } else if (e.kind === 'lancer') {
+      ctx.rotate(e.angle);
+      const telegraphing = e.mode === 'telegraph';
+      ctx.fillStyle = telegraphing && Math.floor(state.time * 12) % 2 === 0 ? '#ffffff' : color;
+      ctx.beginPath();
+      ctx.moveTo(21, 0);
+      ctx.lineTo(-13, -7.5);
+      ctx.lineTo(-7, 0);
+      ctx.lineTo(-13, 7.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#330a04';
+      ctx.beginPath();
+      ctx.arc(3, 0, 3.4, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffd93d';
+      ctx.beginPath();
+      ctx.arc(4, 0, 1.8, 0, TAU);
+      ctx.fill();
+    } else if (e.kind === 'aegis') {
+      ctx.rotate(e.angle);
+      ctx.fillStyle = color;
+      poly(0, 0, e.radius, 6, 0);
+      ctx.fill();
+      ctx.fillStyle = '#241239';
+      poly(0, 0, e.radius * 0.72, 6, 0);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      poly(0, 0, e.radius * 0.5, 6, Math.PI / 6);
+      ctx.stroke();
+      ctx.fillStyle = '#ff3860';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.6, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    if (e.elite) {
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.radius + 6 + Math.sin(state.time * 5) * 1.5, 0, TAU);
+      ctx.stroke();
+    }
+    if ((e.kind === 'aegis' || e.elite) && e.hp < e.maxHp) {
+      const w = Math.max(36, e.radius * 1.7);
+      const frac = Math.max(0, e.hp / e.maxHp);
+      ctx.fillStyle = 'rgba(10,4,30,0.8)';
+      ctx.fillRect(e.x - w / 2, e.y - e.radius - 15, w, 6);
+      ctx.fillStyle = frac > 0.4 ? PALETTE.good : PALETTE.danger;
+      ctx.fillRect(e.x - w / 2 + 1, e.y - e.radius - 14, (w - 2) * frac, 4);
+    }
+    // Lancer telegraph: the dashed line it will lunge along.
+    if (e.kind === 'lancer' && e.mode === 'telegraph') {
+      ctx.strokeStyle = 'rgba(255,93,61,0.75)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([9, 7]);
+      ctx.beginPath();
+      ctx.moveTo(e.x, e.y);
+      ctx.lineTo(e.aimX, e.aimY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  function drawBoss(boss, state) {
+    // Charge telegraph line first, under the hull.
+    if (boss.mode === 'chargeTelegraph') {
+      ctx.strokeStyle = 'rgba(255,56,96,0.8)';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([14, 9]);
+      ctx.beginPath();
+      ctx.moveTo(boss.x, boss.y);
+      ctx.lineTo(boss.chargeX, boss.chargeY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = PALETTE.danger;
+      ctx.beginPath();
+      ctx.arc(boss.chargeX, boss.chargeY, 20 + Math.sin(state.time * 10) * 3, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.save();
+    ctx.translate(boss.x, boss.y);
+    const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, boss.radius * 1.9);
+    halo.addColorStop(0, 'rgba(255,56,96,0.30)');
+    halo.addColorStop(1, 'rgba(255,56,96,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, boss.radius * 1.9, 0, TAU);
+    ctx.fill();
+    // Outer rotating plates.
+    ctx.rotate(boss.angle);
+    ctx.fillStyle = boss.flash > 0 ? '#ffffff' : PALETTE.boss;
+    poly(0, 0, boss.radius, 8, 0);
+    ctx.fill();
+    ctx.fillStyle = '#2a0616';
+    poly(0, 0, boss.radius * 0.8, 8, Math.PI / 8);
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.boss;
+    ctx.lineWidth = 4;
+    poly(0, 0, boss.radius * 0.62, 8, 0);
+    ctx.stroke();
+    // Gun barrels at the plate corners.
+    ctx.fillStyle = '#ffb3c8';
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * boss.radius * 0.8, Math.sin(a) * boss.radius * 0.8, 6, 0, TAU);
+      ctx.fill();
+    }
+    ctx.rotate(-boss.angle * 2);
+    // The core: bright and exposed between attacks, dim while armoured.
+    const open = boss.coreOpen > 0;
+    const corePulse = 0.85 + 0.2 * Math.sin(state.time * (open ? 9 : 3));
+    ctx.fillStyle = open ? PALETTE.bossCore : '#8a6d1f';
+    ctx.beginPath();
+    ctx.arc(0, 0, 19 * corePulse, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8 * corePulse, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawProjectiles(state) {
+    ctx.globalCompositeOperation = 'lighter';
+    for (const b of state.arsenal.bolts) {
+      if (!b.active) continue;
+      const a = Math.atan2(b.vy, b.vx);
+      ctx.strokeStyle = PALETTE.bolt;
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(b.x - Math.cos(a) * 13, b.y - Math.sin(a) * 13);
+      ctx.lineTo(b.x + Math.cos(a) * 5, b.y + Math.sin(a) * 5);
+      ctx.stroke();
+      ctx.strokeStyle = PALETTE.boltCore;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(b.x - Math.cos(a) * 8, b.y - Math.sin(a) * 8);
+      ctx.lineTo(b.x + Math.cos(a) * 5, b.y + Math.sin(a) * 5);
+      ctx.stroke();
+    }
+    for (const o of state.arsenal.orbs) {
+      if (!o.active) continue;
+      const glow = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, 23);
+      glow.addColorStop(0, 'rgba(255,77,141,0.6)');
+      glow.addColorStop(1, 'rgba(255,77,141,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 23, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.orb;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 8.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.orbCore;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 3.6, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawPickups(state) {
+    for (const g of state.arsenal.gems) {
+      if (!g.active) continue;
+      if (g.age > 7.5 && Math.floor(state.time * 6) % 2 === 0) continue;
+      const bob = Math.sin(state.time * 4 + g.phase) * 2;
+      ctx.fillStyle = PALETTE.gem;
+      poly(g.x, g.y + bob, 6.5, 4, Math.PI / 4 + state.time * 2);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.gemCore;
+      poly(g.x, g.y + bob, 3, 4, Math.PI / 4 + state.time * 2);
+      ctx.fill();
+    }
+    for (const d of state.arsenal.drops) {
+      if (!d.active) continue;
+      if (d.age > 11.5 && Math.floor(state.time * 6) % 2 === 0) continue;
+      const spec = POWERUPS[d.kind];
+      const bob = Math.sin(state.time * 3.4 + d.phase) * 3;
+      const y = d.y + bob;
+      const glow = ctx.createRadialGradient(d.x, y, 0, d.x, y, 30);
+      glow.addColorStop(0, 'rgba(255,217,61,0.4)');
+      glow.addColorStop(1, 'rgba(255,217,61,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(d.x, y, 30, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(10,4,30,0.9)';
+      ctx.strokeStyle = spec.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(d.x, y, 15, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+      text(spec.letter, d.x, y + 7, 19, spec.color, 'center', true);
+    }
+  }
+
+  function drawFx(state) {
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of state.fx.particles) {
+      if (!p.active) continue;
+      const frac = p.life / p.maxLife;
+      ctx.globalAlpha = Math.min(1, frac * 1.6) * (p.shape === 2 ? 0.45 : 1);
+      ctx.fillStyle = p.color;
+      if (p.shape === 1) {
+        poly(p.x, p.y, p.size, 3, p.rot);
+        ctx.fill();
+      } else if (p.shape === 2) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (1.6 - frac * 0.6), 0, TAU);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * frac + 0.6, 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    for (const r of state.fx.rings) {
+      if (!r.active) continue;
+      const frac = r.life / r.maxLife;
+      ctx.globalAlpha = frac * 0.9;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = r.width * frac + 1;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    for (const p of state.fx.popups) {
+      if (!p.active) continue;
+      const frac = 1 - p.age / p.life;
+      const scale = p.age < 0.12 ? 0.7 + (p.age / 0.12) * 0.3 : 1;
+      text(p.text, p.x, p.y, Math.round(p.size * scale), p.color, 'center', true, Math.min(1, frac * 2));
+    }
+  }
+
+  function drawHud(state, best, muted) {
+    // Score block, top-left.
+    text('SCORE', 42, 52, 15, PALETTE.muted, 'left', true);
+    text(padScore(state.score), 42, 90, 40, PALETTE.text, 'left', true);
+    const comboColor = state.mult >= 8 ? PALETTE.gold : state.mult >= 4 ? '#ffb020' : PALETTE.text;
+    text('COMBO x' + state.mult, 42, 118, 21, comboColor, 'left', true);
+    const chainFrac = state.chainTimer / COMBO.window;
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillRect(42, 126, 150, 7);
+    ctx.fillStyle = comboColor;
+    ctx.fillRect(42, 126, 150 * Math.max(0, chainFrac), 7);
+    text('LV' + state.weapon + ' ' + WEAPONS[state.weapon - 1].name, 42, 156, 15, PALETTE.gem, 'left', true);
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = i < state.weapon ? PALETTE.gem : 'rgba(255,255,255,0.18)';
+      ctx.fillRect(42 + i * 17, 164, 13, 6);
+    }
+    let timerY = 192;
+    if (state.rapidT > 0) {
+      text('RAPID ' + state.rapidT.toFixed(0) + 's', 42, timerY, 14, PALETTE.good, 'left', true);
+      timerY += 20;
+    }
+    if (state.magnetT > 0) {
+      text('MAGNET ' + state.magnetT.toFixed(0) + 's', 42, timerY, 14, '#e056fd', 'left', true);
+    }
+
+    // Wave block, top-centre.
+    text('WAVE ' + state.wave, FIELD.width / 2, 56, 36, PALETTE.text, 'center', true);
+    const progress = state.director ? state.director.progress(state.enemies.length) : 0;
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillRect(FIELD.width / 2 - 140, 66, 280, 9);
+    ctx.fillStyle = PALETTE.good;
+    ctx.fillRect(FIELD.width / 2 - 140, 66, 280 * progress, 9);
+    if (state.boss) {
+      const boss = state.boss;
+      text(BOSS.name + ' — PHASE ' + boss.phase, FIELD.width / 2, 102, 17, PALETTE.danger, 'center', true);
+      const w = 380;
+      const frac = Math.max(0, boss.hp / boss.maxHp);
+      ctx.fillStyle = 'rgba(10,4,30,0.85)';
+      ctx.fillRect(FIELD.width / 2 - w / 2, 110, w, 14);
+      ctx.fillStyle = frac > 0.33 ? PALETTE.danger : PALETTE.gold;
+      ctx.fillRect(FIELD.width / 2 - w / 2 + 2, 112, (w - 4) * frac, 10);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillRect(FIELD.width / 2 - w / 2 + w / 3, 110, 2, 14);
+      ctx.fillRect(FIELD.width / 2 - w / 2 + (2 * w) / 3, 110, 2, 14);
     } else {
-      const barW = 280;
-      context.fillStyle = 'rgba(87,247,255,0.2)';
-      context.fillRect(FIELD.width / 2 - barW / 2, 90, barW, 11);
-      context.fillStyle = PALETTE.mote;
-      context.fillRect(FIELD.width / 2 - barW / 2, 90, barW * (state.gathered / state.quota), 11);
+      const hostiles = state.enemies.length + (state.director ? state.director.portals.length : 0);
+      text('HOSTILES ' + hostiles + ' · KILLS ' + state.waveKills, FIELD.width / 2, 98, 15, PALETTE.muted, 'center', true);
     }
-    text(state.gathered + ' / ' + state.quota + ' motes', FIELD.width / 2, 108, 17, PALETTE.muted, 'center', false);
-    // Lives, top-right corner: moth icons and the count.
-    text('LIVES', FIELD.width - 44, 38, 17, PALETTE.muted, 'right', true);
+
+    // Lives and novas, top-right.
+    text('LIVES', FIELD.width - 42, 52, 15, PALETTE.muted, 'right', true);
     for (let i = 0; i < PLAYER.maxLives; i++) {
-      const x = FIELD.width - 58 - i * 34;
-      context.globalAlpha = i < state.lives ? 1 : 0.18;
-      context.fillStyle = PALETTE.mothWing;
-      context.beginPath();
-      context.ellipse(x - 7, 72, 8, 4.6, -0.5, 0, TAU);
-      context.ellipse(x + 7, 72, 8, 4.6, 0.5, 0, TAU);
-      context.fill();
-      context.fillStyle = PALETTE.mothBody;
-      context.beginPath();
-      context.ellipse(x, 74, 4.4, 7.5, 0, 0, TAU);
-      context.fill();
+      const x = FIELD.width - 56 - i * 34;
+      ctx.globalAlpha = i < state.lives ? 1 : 0.18;
+      drawShipShape(x, 74, -Math.PI / 2, 0.85, 0, state.time);
     }
-    context.globalAlpha = 1;
-    text('x ' + state.lives, FIELD.width - 44 - PLAYER.maxLives * 34 - 16, 60, 30, PALETTE.text, 'right', true);
-    if (muted) text('MUTED (M)', FIELD.width - 44, 104, 16, PALETTE.muted, 'right', false);
-  }
-
-  function panel(width, height) {
-    const x = (FIELD.width - width) / 2;
-    const y = (FIELD.height - height) / 2;
-    context.fillStyle = PALETTE.panel;
-    context.strokeStyle = PALETTE.panelEdge;
-    context.lineWidth = 3;
-    context.beginPath();
-    context.roundRect(x, y, width, height, 18);
-    context.fill();
-    context.stroke();
-    return { x, y, width, height };
-  }
-
-  function drawTitle(state, best) {
-    const p = panel(760, 520);
-    context.textBaseline = 'alphabetic';
-    text('MOTHLIGHT', FIELD.width / 2, p.y + 104, 84, PALETTE.mothBody, 'center', true);
-    text('Gather the light. Outrun the gloam.', FIELD.width / 2, p.y + 142, 25, PALETTE.muted, 'center', false);
-    const lines = [
-      ['STEER', 'WASD / arrow keys'],
-      ['PULSE', 'click or Space — banish shades in your glow (costs 2 charge)'],
-      ['DASH', 'Shift or right-click — burst of speed, shades cannot touch you'],
-      ['GOAL', "gather each wave's mote quota; chain pickups for multipliers"],
-      ['RISK PAYS', 'graze a shade, or grab a mote beside one, for bonus points'],
-    ];
-    let y = p.y + 192;
-    for (const [key, value] of lines) {
-      text(key, p.x + 56, y, 21, PALETTE.mote, 'left', true);
-      text(value, p.x + 196, y, 20, PALETTE.text, 'left', false);
-      y += 35;
+    ctx.globalAlpha = 1;
+    text('NOVA', FIELD.width - 42, 118, 15, PALETTE.muted, 'right', true);
+    for (let i = 0; i < PLAYER.maxNovas; i++) {
+      const x = FIELD.width - 56 - i * 30;
+      ctx.fillStyle = i < state.novas ? PALETTE.gold : 'rgba(255,255,255,0.18)';
+      poly(x, 138, 9, 4, Math.PI / 4);
+      ctx.fill();
     }
-    // Sprite legend: moth, mote, gold mote, shade.
-    const ly = y + 20;
-    context.fillStyle = PALETTE.mothWing;
-    context.beginPath();
-    context.ellipse(p.x + 110, ly, 13, 7, -0.5, 0, TAU);
-    context.ellipse(p.x + 134, ly, 13, 7, 0.5, 0, TAU);
-    context.fill();
-    context.fillStyle = PALETTE.mothBody;
-    context.beginPath();
-    context.ellipse(p.x + 122, ly + 2, 6, 10, 0, 0, TAU);
-    context.fill();
-    text('you', p.x + 122, ly + 40, 16, PALETTE.muted, 'center', false);
-    context.fillStyle = PALETTE.mote;
-    context.beginPath();
-    context.arc(p.x + 262, ly, 11, 0, TAU);
-    context.fill();
-    text('mote +10', p.x + 262, ly + 40, 16, PALETTE.muted, 'center', false);
-    context.fillStyle = PALETTE.gold;
-    context.beginPath();
-    context.arc(p.x + 402, ly, 13, 0, TAU);
-    context.fill();
-    text('gold +50', p.x + 402, ly + 40, 16, PALETTE.muted, 'center', false);
-    const demo = { x: p.x + 542, y: ly, radius: 19, kind: 0, seed: 1.3, fade: 0, stun: 0, hp: 1, mode: 'stalk', aimX: 0, aimY: 0 };
-    drawShade(demo, state);
-    text('shade — deadly', p.x + 542, ly + 40, 16, PALETTE.muted, 'center', false);
-    text('BEST ' + best, FIELD.width / 2, p.y + p.height - 64, 22, PALETTE.muted, 'center', true);
-    const blink = (state.time * 1.6) % 2 < 1.3;
-    if (blink) text('CLICK OR PRESS SPACE TO FLY', FIELD.width / 2, p.y + p.height - 26, 27, PALETTE.good, 'center', true);
-  }
+    if (muted) text('MUTED', FIELD.width - 42, 166, 13, PALETTE.muted, 'right', true);
 
-  function drawPaused() {
-    panel(460, 230);
-    context.textBaseline = 'alphabetic';
-    text('PAUSED', FIELD.width / 2, FIELD.height / 2 - 18, 52, PALETTE.text, 'center', true);
-    text('The gloam waits for no moth… except now.', FIELD.width / 2, FIELD.height / 2 + 22, 20, PALETTE.muted, 'center', false);
-    text('Press P to resume', FIELD.width / 2, FIELD.height / 2 + 66, 23, PALETTE.good, 'center', true);
-  }
-
-  function drawGameOver(state, best) {
-    context.fillStyle = 'rgba(6,3,16,0.55)';
-    context.fillRect(0, 0, FIELD.width, FIELD.height);
-    const p = panel(680, 520);
-    context.textBaseline = 'alphabetic';
-    text('THE LIGHT WENT OUT', FIELD.width / 2, p.y + 84, 50, PALETTE.danger, 'center', true);
-    text('FINAL SCORE', FIELD.width / 2, p.y + 128, 20, PALETTE.muted, 'center', true);
-    text(String(state.score), FIELD.width / 2, p.y + 200, 84, PALETTE.text, 'center', true);
-    text(state.score >= best && state.score > 0 ? 'NEW BEST!' : 'BEST ' + best, FIELD.width / 2, p.y + 238, 24, PALETTE.gold, 'center', true);
-    const rows = [
-      ['Wave reached', String(state.wave)],
-      ['Motes gathered', String(state.stats.motes)],
-      ['Shades banished', String(state.stats.banished)],
-      ['Close grazes', String(state.stats.grazes)],
-      ['Best chain', 'x' + Math.min(8, 1 + Math.floor(state.stats.bestChain / 3)) + ' (' + state.stats.bestChain + ' motes)'],
-    ];
-    let y = p.y + 282;
-    for (const [key, value] of rows) {
-      text(key, p.x + 90, y, 21, PALETTE.muted, 'left', false);
-      text(value, p.x + p.width - 90, y, 21, PALETTE.text, 'right', true);
-      y += 31;
-    }
-    text(state.deathCause || 'The gloam closed in.', FIELD.width / 2, y + 16, 20, PALETTE.muted, 'center', false);
-    const blink = (state.time * 1.6) % 2 < 1.3;
-    if (blink) text('CLICK OR PRESS SPACE TO FLY AGAIN', FIELD.width / 2, p.y + p.height - 26, 25, PALETTE.good, 'center', true);
+    // Footer hints.
+    text('WASD MOVE · MOUSE AIM · CLICK FIRE · SHIFT DASH · SPACE NOVA · P PAUSE', 42, FIELD.height - 40, 13, PALETTE.muted, 'left', false, 0.75);
+    text('BEST ' + padScore(best), FIELD.width - 42, FIELD.height - 40, 15, PALETTE.muted, 'right', true, 0.9);
   }
 
   function drawBanner(state) {
-    context.textBaseline = 'middle';
-    text('WAVE ' + (state.wave + 1), FIELD.width / 2, FIELD.height / 2 - 30, 76, PALETTE.text, 'center', true);
-    text('INCOMING…', FIELD.width / 2, FIELD.height / 2 + 30, 30, PALETTE.mote, 'center', true);
+    if (state.bannerT <= 0 || !state.bannerTitle) return;
+    const total = state.bannerTitle === 'WARNING' ? 2.6 : 1.7;
+    const t = state.bannerT / total;
+    const alpha = Math.min(1, t * 3);
+    const scale = 1 + (1 - Math.min(1, (1 - t) * 4)) * 0.25;
+    const danger = state.bannerTitle === 'WARNING';
+    ctx.save();
+    ctx.translate(FIELD.width / 2, FIELD.height / 2 - 90);
+    ctx.scale(scale, scale);
+    text(state.bannerTitle, 0, 0, danger ? 58 : 46, danger ? PALETTE.danger : PALETTE.text, 'center', true, alpha);
+    text(state.bannerSub, 0, 34, 20, danger ? '#ffb3c8' : PALETTE.gem, 'center', true, alpha);
+    ctx.restore();
   }
 
-  /** Paint one frame: the arena, then the HUD or a panel for the screen the game is on. */
-  function draw(state, screen, best, aim, muted) {
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.fillStyle = '#0a0618';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    let shakeX = 0;
-    let shakeY = 0;
-    if (state.shake > 0) {
-      shakeX = (Math.random() - 0.5) * 22 * state.shake;
-      shakeY = (Math.random() - 0.5) * 22 * state.shake;
+  function drawCrosshair(aim) {
+    if (!aim || !aim.seen) return;
+    ctx.strokeStyle = PALETTE.gem;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(aim.x, aim.y, 11, 0, TAU);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(aim.x - 17, aim.y); ctx.lineTo(aim.x - 5, aim.y);
+    ctx.moveTo(aim.x + 5, aim.y); ctx.lineTo(aim.x + 17, aim.y);
+    ctx.moveTo(aim.x, aim.y - 17); ctx.lineTo(aim.x, aim.y - 5);
+    ctx.moveTo(aim.x, aim.y + 5); ctx.lineTo(aim.x, aim.y + 17);
+    ctx.stroke();
+    ctx.fillStyle = PALETTE.gem;
+    ctx.beginPath();
+    ctx.arc(aim.x, aim.y, 1.8, 0, TAU);
+    ctx.fill();
+  }
+
+  function panel(x, y, w, h) {
+    ctx.fillStyle = PALETTE.panel;
+    ctx.strokeStyle = PALETTE.panelEdge;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 14);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function drawTitle(state, best) {
+    ctx.fillStyle = 'rgba(5,2,18,0.45)';
+    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    // Logo.
+    ctx.save();
+    ctx.shadowColor = 'rgba(87,247,255,0.65)';
+    ctx.shadowBlur = 26;
+    const logoGrad = ctx.createLinearGradient(0, 70, 0, 160);
+    logoGrad.addColorStop(0, '#a8fbff');
+    logoGrad.addColorStop(0.55, '#57f7ff');
+    logoGrad.addColorStop(1, '#2e9bff');
+    ctx.font = '900 84px ' + FONT_DISPLAY;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = logoGrad;
+    ctx.fillText('LUMENFALL', FIELD.width / 2, 148);
+    ctx.restore();
+    text('HOLD THE ARENA · FEED THE COMBO · BLAST THE SWARM', FIELD.width / 2, 182, 17, PALETTE.muted, 'center', true);
+    drawShipShape(FIELD.width / 2, 228, -Math.PI / 2, 1.7, 1.1, state.time);
+    const blink = (state.time * 1.5) % 2 < 1.25;
+    if (blink) text('CLICK OR PRESS ENTER TO LAUNCH', FIELD.width / 2, 292, 26, PALETTE.gold, 'center', true);
+    if (best > 0) text('BEST ' + padScore(best), FIELD.width / 2, 324, 17, PALETTE.muted, 'center', true);
+
+    // Controls panel.
+    panel(120, 348, 470, 168);
+    text('CONTROLS', 150, 382, 17, PALETTE.gem, 'left', true);
+    const controls = [
+      ['WASD / ARROWS', 'move'],
+      ['MOUSE', 'aim'],
+      ['CLICK / J', 'fire'],
+      ['SHIFT / RIGHT-CLICK', 'dash (invincible)'],
+      ['SPACE / E', 'nova bomb'],
+      ['P · M', 'pause · mute'],
+    ];
+    controls.forEach(([key, what], i) => {
+      text(key, 150, 408 + i * 18, 13.5, PALETTE.text, 'left', true);
+      text(what, 360, 408 + i * 18, 13.5, PALETTE.muted, 'left', false);
+    });
+
+    // Enemy gallery.
+    panel(630, 348, 530, 168);
+    text('THE SWARM', 660, 382, 17, PALETTE.danger, 'left', true);
+    const gallery = ['shard', 'serpent', 'orbiter', 'cluster', 'lancer', 'aegis'];
+    gallery.forEach((kind, i) => {
+      const x = 686 + i * 82;
+      const fake = { kind, x, y: 424, radius: ENEMIES[kind].radius * 0.85, angle: -Math.PI / 2, wobble: state.time * 3, seed: i, flash: 0, emerge: 0, mode: 'stalk', fireT: 1, hp: 9, maxHp: 9, elite: false };
+      drawEnemy(fake, state);
+      text(ENEMIES[kind].name.toUpperCase(), x, 462, 11.5, PALETTE.text, 'center', true);
+      text(ENEMIES[kind].points + ' PTS', x, 478, 11, PALETTE.muted, 'center', false);
+    });
+    text('GOLD = ELITE · DROPS A POWERUP', 660, 504, 12.5, PALETTE.gold, 'left', true);
+
+    // Powerup legend.
+    const kinds = Object.keys(POWERUPS);
+    kinds.forEach((kind, i) => {
+      const x = 190 + i * 152;
+      const spec = POWERUPS[kind];
+      ctx.fillStyle = 'rgba(10,4,30,0.9)';
+      ctx.strokeStyle = spec.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, 552, 13, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+      text(spec.letter, x, 558, 16, spec.color, 'center', true);
+      text(spec.label, x, 584, 11.5, PALETTE.muted, 'center', true);
+    });
+    text('KILLS DROP GEMS — CHAIN THEM TO RAISE THE MULTIPLIER · POINT-BLANK KILLS PAY TRIPLE', FIELD.width / 2, 622, 13.5, PALETTE.gem, 'center', true);
+    text('A DREADNOUGHT WAITS EVERY 5 WAVES', FIELD.width / 2, 648, 13.5, PALETTE.danger, 'center', true);
+  }
+
+  function drawPaused(state) {
+    ctx.fillStyle = 'rgba(5,2,18,0.72)';
+    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    panel(FIELD.width / 2 - 240, FIELD.height / 2 - 150, 480, 300);
+    text('PAUSED', FIELD.width / 2, FIELD.height / 2 - 84, 44, PALETTE.text, 'center', true);
+    text('WAVE ' + state.wave + ' · SCORE ' + padScore(state.score), FIELD.width / 2, FIELD.height / 2 - 46, 17, PALETTE.muted, 'center', true);
+    const lines = ['WASD move · mouse aim · click fire', 'SHIFT dash · SPACE nova', 'Chain gems to raise the combo.', 'Point-blank kills pay triple.', 'Graze enemy orbs for bonus points.'];
+    lines.forEach((line, i) => text(line, FIELD.width / 2, FIELD.height / 2 - 6 + i * 26, 15.5, PALETTE.muted, 'center', false));
+    text('P OR ESC TO RESUME', FIELD.width / 2, FIELD.height / 2 + 128, 17, PALETTE.gold, 'center', true);
+  }
+
+  function drawOver(state, best, newBest) {
+    ctx.fillStyle = 'rgba(5,2,18,0.66)';
+    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    text('SHIP LOST', FIELD.width / 2, 168, 62, PALETTE.danger, 'center', true);
+    text(state.deathCause, FIELD.width / 2, 202, 17, PALETTE.muted, 'center', false);
+    text('FINAL SCORE', FIELD.width / 2, 258, 17, PALETTE.muted, 'center', true);
+    text(padScore(state.score), FIELD.width / 2, 322, 72, PALETTE.text, 'center', true);
+    if (newBest) {
+      ctx.fillStyle = PALETTE.gold;
+      poly(FIELD.width / 2 + 210, 282, 13, 5, -Math.PI / 2);
+      ctx.fill();
+      text('NEW BEST!', FIELD.width / 2 + 232, 290, 19, PALETTE.gold, 'left', true);
+    } else {
+      text('BEST ' + padScore(best), FIELD.width / 2, 356, 16, PALETTE.muted, 'center', true);
     }
-    context.setTransform(view.scale, 0, 0, view.scale, view.x + shakeX * view.scale, view.y + shakeY * view.scale);
+    panel(FIELD.width / 2 - 270, 386, 540, 168);
+    const minutes = Math.floor(state.time / 60);
+    const seconds = Math.floor(state.time % 60);
+    const rows = [
+      ['WAVE REACHED', String(state.wave)],
+      ['KILLS', String(state.stats.kills)],
+      ['BEST COMBO', 'x' + Math.min(COMBO.maxMult, 1 + Math.floor(state.stats.bestChain / COMBO.perStep)) + ' (' + state.stats.bestChain + ' chain)'],
+      ['POINT-BLANK KILLS', String(state.stats.pointBlanks)],
+      ['ORB GRAZES', String(state.stats.grazes)],
+      ['TIME SURVIVED', minutes + ':' + String(seconds).padStart(2, '0')],
+    ];
+    rows.forEach(([label, value], i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const x = FIELD.width / 2 - 240 + col * 270;
+      const y = 424 + row * 44;
+      text(label, x, y, 13, PALETTE.muted, 'left', true);
+      text(value, x, y + 24, 21, PALETTE.text, 'left', true);
+    });
+    const blink = (state.time * 1.5) % 2 < 1.25;
+    if (blink) text('PRESS ENTER TO RETRY', FIELD.width / 2, 612, 24, PALETTE.gold, 'center', true);
+  }
+
+  function drawOverlays(state) {
+    if (state.novaFlash > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,' + (state.novaFlash * 0.55).toFixed(3) + ')';
+      ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    }
+    if (state.hurtFlash > 0) {
+      const g = ctx.createRadialGradient(FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.32, FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.75);
+      g.addColorStop(0, 'rgba(255,56,96,0)');
+      g.addColorStop(1, 'rgba(255,56,96,' + (state.hurtFlash * 0.55).toFixed(3) + ')');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+      // Direction arc: where the killing blow came from.
+      const p = state.player;
+      ctx.strokeStyle = PALETTE.danger;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 40, state.hurtAngle - 0.5, state.hurtAngle + 0.5);
+      ctx.stroke();
+    }
+    if (state.lives === 1 && !state.player.dead) {
+      const pulse = 0.1 + 0.07 * Math.sin(state.time * 5);
+      const g = ctx.createRadialGradient(FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.4, FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.78);
+      g.addColorStop(0, 'rgba(255,56,96,0)');
+      g.addColorStop(1, 'rgba(255,56,96,' + pulse.toFixed(3) + ')');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    }
+    // Vignette to seat the arena.
+    const v = ctx.createRadialGradient(FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.55, FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.95);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(1, 'rgba(2,0,10,0.4)');
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  }
+
+  function draw(state, screen, best, aim, muted, newBest) {
+    ctx.fillStyle = '#05020f';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.translate(view.x, view.y);
+    ctx.scale(view.scale, view.scale);
+    // Screen shake: trauma squared, high-frequency noise from game time.
+    const shake = state.trauma * state.trauma * 15;
+    if (shake > 0.1) {
+      ctx.translate(Math.sin(state.time * 91) * shake, Math.cos(state.time * 113) * shake);
+    }
     drawBackdrop(state);
-    for (const m of state.motes) if (m.active) drawMote(m, state.time);
-    drawPulse(state);
-    for (const s of state.shades) if (s.active) drawShade(s, state);
-    drawMoth(state);
-    drawParticles(state);
-    drawPopups(state);
-    if (screen === SCREEN_TITLE) {
-      drawTitle(state, best);
-      return;
+    if (screen !== SCREEN_TITLE) drawPortals(state);
+    drawPickups(state);
+    for (const e of state.enemies) drawEnemy(e, state);
+    if (state.boss) drawBoss(state.boss, state);
+    if (screen !== SCREEN_TITLE) drawPlayer(state);
+    drawProjectiles(state);
+    drawFx(state);
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(view.x, view.y);
+    ctx.scale(view.scale, view.scale);
+    drawOverlays(state);
+    if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) {
+      drawHud(state, best, muted);
+      drawBanner(state);
+      if (screen === SCREEN_PLAY) drawCrosshair(aim);
     }
-    drawHud(state, muted);
-    if (screen === SCREEN_PLAY) {
-      drawReticle(aim);
-      if (state.phase === 'banner') drawBanner(state);
-    } else if (screen === SCREEN_PAUSED) drawPaused();
-    else if (screen === SCREEN_OVER) drawGameOver(state, best);
+    if (screen === SCREEN_TITLE) drawTitle(state, best);
+    if (screen === SCREEN_PAUSED) drawPaused(state);
+    if (screen === SCREEN_OVER) {
+      drawHud(state, best, muted);
+      drawOver(state, best, newBest);
+    }
+    ctx.restore();
   }
 
   resize();

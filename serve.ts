@@ -1,7 +1,8 @@
-// A tiny static server for game/ (Node 22, standard library only), so MOTHLIGHT can be
-// played locally with no build step: `node serve.ts` serves game/ on
-// http://localhost:8080. It sends the MIME types a browser game needs and refuses any
-// path outside game/. A development convenience, not a web server for the internet.
+// A tiny static server for game/ (Node 22, standard library only), so
+// LUMENFALL can be played locally with no build step: `node serve.ts` serves
+// game/ on http://localhost:8080. It sends the MIME types a browser game
+// needs and refuses any path outside game/. A development convenience, not a
+// web server for the internet.
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';

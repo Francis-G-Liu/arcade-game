@@ -1,13 +1,14 @@
-// MOTHLIGHT's hand-in program (Node 22, standard library only). The game is this
-// directory's game/ folder — plain static files a desktop browser loads offline — and
-// this program hands it in: it copies game/ and screenshots/ from beside this file to
-// /output and writes /output/dossier.json with the vendored make.fun library, which is
-// the summary the judge reads. Both grader runs write the same bytes: the copy is a
-// plain recursive copy and buildDossier is deterministic.
+// LUMENFALL's hand-in program (Node 22, standard library only). The game is
+// this directory's game/ folder — plain static files a desktop browser loads
+// offline — and this program hands it in: it copies game/ and screenshots/
+// from beside this file to /output and writes /output/dossier.json with the
+// vendored make.fun library, the summary the judge reads. Both grader runs
+// write the same bytes: the copy is a plain recursive copy and buildDossier
+// is deterministic.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// Serve the game locally with `node serve.ts`, then open http://localhost:8080.
+// Play the game locally with `node serve.ts`, then open http://localhost:8080.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,10 +25,10 @@ if (existsSync(join(here, 'screenshots'))) {
   cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 }
 
-// The scorer's own caps: only text_max_bytes shapes the dossier bytes; the others make
-// this program refuse locally exactly what the scorer would refuse (more than 4
-// screenshots or one over 256 KiB; more than 993 entries or 48 MiB under game/; a path
-// under game/ over 1000 bytes).
+// The scorer's own caps: only text_max_bytes shapes the dossier bytes; the
+// others make this program refuse locally exactly what the scorer would
+// refuse (more than 4 screenshots or one over 256 KiB; more than 993 entries
+// or 48 MiB under game/; a path under game/ over 1000 bytes).
 const caps: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
